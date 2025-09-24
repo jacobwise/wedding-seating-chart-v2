@@ -7,7 +7,7 @@ import {
   DragOverlay,
   closestCenter,
 } from "@dnd-kit/core";
-import { useDraggable, useDroppable } from "@dnd-kit/core";
+import { useDraggable, useDroppable, useDndContext } from "@dnd-kit/core";
 import { v4 as uuidv4 } from "uuid";
 import {
   Square,
@@ -58,7 +58,13 @@ function DraggableTable({
   onSelect,
   guestList,
 }: DraggableTableProps) {
-  const { attributes, listeners, setNodeRef } = useDraggable({ id });
+  const { attributes, listeners, setNodeRef } = useDraggable({ 
+    id,
+    data: {
+      type: 'table',
+      tableId: id,
+    }
+  });
   const { setNodeRef: setDroppableRef, isOver } = useDroppable({
     id: `table-${id}`,
     data: {
@@ -423,6 +429,15 @@ function DroppableSeat({
   position: Position; 
   guest: Guest | null; 
 }) {
+  // Use the drag context to check what's being dragged BEFORE creating droppable
+  const { active } = useDndContext();
+  
+  // Check if we're dragging a guest (not a table)
+  const isDraggingGuest = !active || 
+                         active?.data?.current?.type === 'guest' || 
+                         active?.data?.current?.type === 'assigned-guest';
+  
+  // Only create droppable zone if we're dragging guests or nothing
   const { setNodeRef, isOver } = useDroppable({
     id: `seat-${seatId}`,
     data: {
@@ -430,7 +445,11 @@ function DroppableSeat({
       tableId,
       seatIndex,
     },
+    disabled: !isDraggingGuest, // This should disable the drop zone for table drags
   });
+  
+  // Only show drop zone effects when dragging guests
+  const shouldShowDropZone = isDraggingGuest && isOver;
 
   // Larger drop zone for better targeting
   const dropZoneSize = (SEAT_SIZE * 2) + 8; // Add 4px padding on each side, account for wider seats
@@ -446,7 +465,7 @@ function DroppableSeat({
         height: dropZoneSize,
       }}
       className={`flex items-center justify-center transition-all duration-200 ${
-        isOver ? 'bg-green-200/50 rounded-lg' : ''
+        shouldShowDropZone ? 'bg-green-200/50 rounded-lg' : ''
       }`}
     >
       {/* Visual seat indicator */}
@@ -456,7 +475,7 @@ function DroppableSeat({
           height: SEAT_SIZE,
         }}
         className={`rounded-sm flex items-center justify-center text-xs text-white font-medium transition-colors px-1 ${
-          isOver 
+          shouldShowDropZone 
             ? 'bg-green-500 ring-2 ring-green-300 scale-110' 
             : guest 
             ? 'bg-blue-500' 
@@ -1683,15 +1702,17 @@ export default function App() {
                   </div>
                 </div>
               ) : draggedTable ? (
-                <div className="opacity-50">
-                  <DraggableTable
-                    id={draggedTable.id}
-                    item={draggedTable}
-                    isDragging={true}
-                    isSelected={false}
-                    onSelect={() => {}}
-                    guestList={guestList}
-                  />
+                <div 
+                  className="opacity-70 bg-blue-500 text-white rounded-lg shadow-lg border-2 border-blue-400 px-4 py-2 font-bold text-center pointer-events-none"
+                  style={{
+                    minWidth: '100px',
+                    minHeight: '60px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  {draggedTable.name}
                 </div>
               ) : null}
             </DragOverlay>
