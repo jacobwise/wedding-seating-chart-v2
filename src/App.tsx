@@ -6,7 +6,6 @@ import {
   useSensors,
   DragOverlay,
   closestCenter,
-  // AutoScrollOptions,
 } from "@dnd-kit/core";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { v4 as uuidv4 } from "uuid";
@@ -37,7 +36,6 @@ import type {
   GuestSelectorProps,
   SidePanelProps,
   GuestManagerModalProps,
-  AppState,
 } from "@/lib/types";
 import type {
   DragStartEvent,
@@ -550,16 +548,147 @@ function UnassignedGuestsList({ items, guestList }: { items: ItemList; guestList
       </div>
       
       {/* Guest List */}
-      {unassignedGuests.length === 0 ? (
-        <div className="text-center py-8 text-gray-400">
-          <p>{searchTerm ? 'No matching guests found' : 'All guests have been assigned to tables'}</p>
-        </div>
-      ) : (
-        unassignedGuests.map((guest: Guest) => (
-          <DraggableGuest key={guest.id} guest={guest} />
-        ))
-      )}
+      <div className="space-y-2">
+        {unassignedGuests.length === 0 ? (
+          <div className="text-center py-8 text-gray-400">
+            <p>{searchTerm ? 'No matching guests found' : 'All guests have been assigned to tables'}</p>
+          </div>
+        ) : (
+          unassignedGuests.map((guest: Guest) => (
+            <DraggableGuest key={guest.id} guest={guest} />
+          ))
+        )}
+      </div>
     </>
+  );
+}
+
+// AssignedGuestsList Component
+function AssignedGuestsList({ items, guestList, onGuestClick }: { items: ItemList; guestList: GuestList; onGuestClick?: (tableId: string) => void }) {
+  const [searchTerm, setSearchTerm] = useState("");
+  
+  // Get all assigned guests with their table information
+  const assignedGuestsWithTables: Array<{ guest: Guest; tableName: string; tableId: string; seatIndex: number }> = [];
+  
+  Object.values(items).forEach((table: TableItem) => {
+    table.seats.forEach((seat: Seat, seatIndex: number) => {
+      if (seat.guestId && guestList[seat.guestId]) {
+        assignedGuestsWithTables.push({
+          guest: guestList[seat.guestId],
+          tableName: table.name,
+          tableId: table.id,
+          seatIndex
+        });
+      }
+    });
+  });
+  
+  // Filter assigned guests based on search term
+  const filteredAssignedGuests = assignedGuestsWithTables.filter(
+    ({ guest, tableName }) => 
+      !searchTerm || 
+      guest.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      tableName.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+  
+  return (
+    <>
+      {/* Search Bar */}
+      <div className="mb-4">
+        <input
+          type="text"
+          placeholder="Search assigned guests or tables..."
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm"
+        />
+      </div>
+      
+      {/* Guest List */}
+      <div className="space-y-2">
+        {filteredAssignedGuests.length === 0 ? (
+          <div className="text-center py-8 text-gray-400">
+            <p>{searchTerm ? 'No matching guests found' : 'No guests have been assigned to tables yet'}</p>
+          </div>
+        ) : (
+          filteredAssignedGuests.map(({ guest, tableName, tableId, seatIndex }) => (
+            <div 
+              key={`${guest.id}-${tableName}`} 
+              className="p-3 bg-gray-50 rounded-md border border-gray-200 cursor-pointer hover:bg-gray-100 transition-colors"
+              onClick={() => onGuestClick?.(tableId)}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3">
+                  <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 font-semibold text-sm">
+                    {guest.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="text-gray-700 font-medium">{guest.name}</div>
+                    <div className="text-sm text-gray-500">
+                      {tableName} • Seat {seatIndex + 1}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </>
+  );
+}
+
+// GuestTabs Component: Renders tabs for unassigned and assigned guests
+function GuestTabs({ items, guestList, onGuestClick }: { items: ItemList; guestList: GuestList; onGuestClick?: (tableId: string) => void }) {
+  const [activeTab, setActiveTab] = useState<'unassigned' | 'assigned'>('unassigned');
+  
+  return (
+    <div className="p-4 space-y-4 overflow-y-auto h-[calc(100vh-65px)]">
+      {/* Tab Headers */}
+      <div className="flex border-b border-gray-200">
+        <button
+          onClick={() => setActiveTab('unassigned')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === 'unassigned'
+              ? 'border-indigo-500 text-indigo-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+          }`}
+        >
+          Unassigned Guests
+        </button>
+        <button
+          onClick={() => setActiveTab('assigned')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === 'assigned'
+              ? 'border-indigo-500 text-indigo-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+          }`}
+        >
+          Assigned Guests
+        </button>
+      </div>
+      
+      {/* Tab Content */}
+      <div className="mt-4">
+        {activeTab === 'unassigned' ? (
+          <div>
+            {/* <div className="text-center mb-6">
+              <p className="text-lg font-semibold text-gray-700 mb-2">Unassigned Guests</p>
+              <p className="text-sm text-gray-500">Drag guests to table seats to assign them</p>
+            </div> */}
+            <UnassignedGuestsList items={items} guestList={guestList} />
+          </div>
+        ) : (
+          <div>
+            {/* <div className="text-center mb-6">
+              <p className="text-lg font-semibold text-gray-700 mb-2">Assigned Guests</p>
+              <p className="text-sm text-gray-500">Search to find guests and see their table assignments</p>
+            </div> */}
+            <AssignedGuestsList items={items} guestList={guestList} onGuestClick={onGuestClick} />
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -573,7 +702,8 @@ function SidePanel({
   guestList,
   onAssignGuest,
   items,
-}: SidePanelProps & { items: ItemList }) {
+  onGuestClick,
+}: SidePanelProps & { items: ItemList; onGuestClick?: (tableId: string) => void }) {
   
   // Prevent any mouse events in the sidebar from bubbling up to the canvas
   const handleSidebarMouseDown = useCallback((e: React.MouseEvent) => {
@@ -591,7 +721,7 @@ function SidePanel({
     >
       <div className="p-4 flex justify-between items-center border-b">
         <h2 className="text-lg font-bold text-gray-800">
-          {item ? "Edit Table" : "Table Editor"}
+          {item ? "Edit Table" : "Guests"}
         </h2>
         {item && (
           <button
@@ -676,17 +806,7 @@ function SidePanel({
           </div>
         </div>
       ) : (
-        <div className="p-4 space-y-4 overflow-y-auto h-[calc(100vh-65px)]">
-          <div className="text-center mb-6">
-            <p className="text-lg font-semibold text-gray-700 mb-2">Unassigned Guests</p>
-            <p className="text-sm text-gray-500">Drag guests to table seats to assign them</p>
-          </div>
-          
-          {/* Unassigned Guests List */}
-          <div className="space-y-2">
-            <UnassignedGuestsList items={items} guestList={guestList} />
-          </div>
-        </div>
+        <GuestTabs items={items} guestList={guestList} onGuestClick={onGuestClick} />
       )}
     </div>
   );
@@ -846,7 +966,6 @@ export default function App() {
 
   const [isGuestModalOpen, setIsGuestModalOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [isDraggingTable, setIsDraggingTable] = useState(false);
   const [initialCoordinates, setInitialCoordinates] = useState<Position | null>(
     null
   );
@@ -873,6 +992,38 @@ export default function App() {
       selectedId: id,
     });
   }, [items, guestList, pushState]);
+
+  // Function to pan to and center on a table
+  const panToTable = useCallback((tableId: string) => {
+    const table = items[tableId];
+    const canvas = canvasRef.current;
+    if (!table || !canvas) return;
+
+    const { width: tableWidth, height: tableHeight } = getShapeStyles(table.shape);
+    
+    // Calculate the center position of the table
+    const tableCenterX = table.x + tableWidth / 2;
+    const tableCenterY = table.y + tableHeight / 2;
+    
+    // Get canvas dimensions
+    const canvasRect = canvas.getBoundingClientRect();
+    const canvasWidth = canvasRect.width;
+    const canvasHeight = canvasRect.height;
+    
+    // Calculate where to scroll to center the table
+    const scrollLeft = (tableCenterX * zoom) - (canvasWidth / 2);
+    const scrollTop = (tableCenterY * zoom) - (canvasHeight / 2);
+    
+    // Animate the scroll
+    canvas.scrollTo({
+      left: Math.max(0, scrollLeft),
+      top: Math.max(0, scrollTop),
+      behavior: 'smooth'
+    });
+    
+    // Select the table
+    setSelectedId(tableId);
+  }, [items, zoom, setSelectedId]);
 
   // Load state from localStorage on initial render
   useEffect(() => {
@@ -961,7 +1112,6 @@ export default function App() {
     
     // Only handle table drags, not guest drags
     if (active.data?.current?.type !== 'guest' && active.data?.current?.type !== 'assigned-guest') {
-      setIsDraggingTable(true);
       setSelectedId(active.id as string);
       setInitialCoordinates({
         x: items[active.id as string].x,
@@ -1000,7 +1150,6 @@ export default function App() {
   const handleDragEnd = ({ active, over, delta }: DragEndEvent & { over?: { data?: { current?: { type?: string; seatIndex?: number; tableId?: string } } } }) => {
     
     setActiveId(null);
-    setIsDraggingTable(false);
     
     // Handle guest drag to table (from unassigned list) - assign to next available seat
     if (active.data?.current?.type === 'guest' && over?.data?.current?.type === 'table') {
@@ -1556,6 +1705,7 @@ export default function App() {
               guestList={guestList}
               onAssignGuest={handleAssignGuest}
               items={items}
+              onGuestClick={panToTable}
             />
           </DndContext>
         </main>
