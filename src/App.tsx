@@ -23,6 +23,8 @@ import {
   Upload,
   Undo,
   Redo,
+  PanelRightOpen,
+  PanelRightClose,
 } from "lucide-react";
 import type {
   TableShape,
@@ -984,6 +986,7 @@ export default function App() {
   });
 
   const [isGuestModalOpen, setIsGuestModalOpen] = useState(false);
+  const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [initialCoordinates, setInitialCoordinates] = useState<Position | null>(
     null
@@ -1011,6 +1014,66 @@ export default function App() {
       selectedId: id,
     });
   }, [items, guestList, pushState]);
+
+  // Function to zoom to fit all tables
+  const zoomToFitTables = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || Object.keys(items).length === 0) return;
+
+    // Calculate bounds of all tables
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+    Object.values(items).forEach((table: TableItem) => {
+      const { width, height } = getShapeStyles(table.shape);
+      const seatBuffer = (SEAT_OFFSET + SEAT_SIZE) * 2; // Buffer for seats around table
+      
+      minX = Math.min(minX, table.x - seatBuffer);
+      minY = Math.min(minY, table.y - seatBuffer);
+      maxX = Math.max(maxX, table.x + width + seatBuffer);
+      maxY = Math.max(maxY, table.y + height + seatBuffer);
+    });
+
+    // Add some padding around all tables
+    const padding = 100;
+    minX -= padding;
+    minY -= padding;
+    maxX += padding;
+    maxY += padding;
+
+    // Get canvas dimensions
+    const canvasRect = canvas.getBoundingClientRect();
+    const availableWidth = canvasRect.width;
+    const availableHeight = canvasRect.height;
+
+    // Calculate the bounds
+    const contentWidth = maxX - minX;
+    const contentHeight = maxY - minY;
+
+    // Calculate zoom to fit both width and height
+    const zoomX = availableWidth / contentWidth;
+    const zoomY = availableHeight / contentHeight;
+    const newZoom = Math.min(Math.min(zoomX, zoomY), 1); // Don't zoom in beyond 100%
+
+    // Set the zoom
+    setZoom(newZoom);
+
+    // Calculate center position for the content
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    // Calculate scroll position to center the content
+    const scrollLeft = (centerX * newZoom) - (availableWidth / 2);
+    const scrollTop = (centerY * newZoom) - (availableHeight / 2);
+
+    // Use setTimeout to ensure zoom has been applied before scrolling
+    setTimeout(() => {
+      canvas.scrollTo({
+        left: Math.max(0, scrollLeft),
+        top: Math.max(0, scrollTop),
+        behavior: 'smooth'
+      });
+    }, 50);
+  }, [items, setZoom]);
 
   // Function to pan to and center on a table
   const panToTable = useCallback((tableId: string) => {
@@ -1083,6 +1146,16 @@ export default function App() {
       console.error("Error saving guests to localStorage", error);
     }
   }, [guestList]);
+
+  // Zoom to fit all tables after initial load and when items change
+  useEffect(() => {
+    // Small delay to ensure DOM is ready
+    const timer = setTimeout(() => {
+      zoomToFitTables();
+    }, 100);
+
+    return () => clearTimeout(timer);
+  }, [zoomToFitTables]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -1542,8 +1615,8 @@ export default function App() {
   return (
     <div className="h-screen font-sans bg-gray-50 overflow-hidden">
       <div
-        className="h-full flex flex-col"
-        style={{ marginRight: "350px" }}
+        className="h-full flex flex-col transition-all duration-300 ease-in-out"
+        style={{ marginRight: isSidebarVisible ? "350px" : "0px" }}
       >
         {/* --- Header & Toolbar --- */}
         <header className="bg-white border-b border-gray-200 p-4 shadow-sm z-30 flex-shrink-0">
@@ -1607,6 +1680,13 @@ export default function App() {
                   <span>{Math.round(zoom * 100)}%</span>
                 </button>
                 <button
+                  onClick={zoomToFitTables}
+                  className="px-3 h-[36px] text-sm bg-gray-100 text-gray-700 rounded-md hover:bg-gray-200 transition"
+                  title="Zoom to fit all tables"
+                >
+                  Fit All
+                </button>
+                <button
                   onClick={handleZoomIn}
                   className="p-2 bg-gray-100 text-gray-700 rounded-md hover:bg-gray-200 transition"
                 >
@@ -1635,6 +1715,13 @@ export default function App() {
                   <Circle size={20} />
                 </button>
               </div>
+              <button
+                onClick={() => setIsSidebarVisible(!isSidebarVisible)}
+                className="p-2 bg-gray-100 text-gray-700 rounded-md hover:bg-gray-200 transition"
+                title={isSidebarVisible ? "Hide sidebar" : "Show sidebar"}
+              >
+                {isSidebarVisible ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+              </button>
               </div>
             </div>
           </div>
@@ -1717,17 +1804,19 @@ export default function App() {
               ) : null}
             </DragOverlay>
             
-            <SidePanel
-              item={selectedItem}
-              onClose={() => setSelectedId(null)}
-              onNameChange={handleNameChange}
-              onSeatChange={handleSeatChange}
-              onDelete={handleDeleteTable}
-              guestList={guestList}
-              onAssignGuest={handleAssignGuest}
-              items={items}
-              onGuestClick={panToTable}
-            />
+            {isSidebarVisible && (
+              <SidePanel
+                item={selectedItem}
+                onClose={() => setSelectedId(null)}
+                onNameChange={handleNameChange}
+                onSeatChange={handleSeatChange}
+                onDelete={handleDeleteTable}
+                guestList={guestList}
+                onAssignGuest={handleAssignGuest}
+                items={items}
+                onGuestClick={panToTable}
+              />
+            )}
           </DndContext>
         </main>
       </div>
