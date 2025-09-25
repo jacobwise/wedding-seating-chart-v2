@@ -1,4 +1,5 @@
-import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useLocation } from "react-router-dom";
 import {
   DndContext,
   PointerSensor,
@@ -48,6 +49,7 @@ import type {
 import { GRID_SIZE, SEAT_SIZE, SEAT_OFFSET } from "@/lib/constants";
 import { getShapeStyles, calculateSeatPositions } from "@/lib/helpers";
 import { useHistory } from "@/lib/useHistory";
+import { RoomProvider, useRoom } from "@/components/RoomProvider";
 
 // --- UI Components ---
 
@@ -969,8 +971,58 @@ function GuestManagerModal({
   );
 }
 
-// --- Main App Component ---
-export default function App() {
+// --- Room-aware App Component ---
+function RoomAwareFloorPlanApp() {
+  // Use room state instead of local history
+  const {
+    state: { items, guestList, selectedId },
+    canUndo,
+    canRedo,
+    pushState,
+    undo,
+    redo,
+    executeOperation,
+    isConnected
+  } = useRoom();
+
+  // Room-aware state management
+  const updateState = useCallback(async (newItems: ItemList, newGuestList: GuestList, newSelectedId: string | null) => {
+    await pushState({
+      items: newItems,
+      guestList: newGuestList,
+      selectedId: newSelectedId,
+    });
+  }, [pushState]);
+
+  const setSelectedId = useCallback(async (id: string | null) => {
+    await pushState({
+      items,
+      guestList,
+      selectedId: id,
+    });
+  }, [items, guestList, pushState]);
+
+  // For now, we'll use a simplified version that shows the room integration
+  // The full implementation would include all the drag handlers, etc.
+  return (
+    <div className="h-screen font-sans bg-gray-50 overflow-hidden">
+      {!isConnected && (
+        <div className="bg-yellow-100 border-b border-yellow-400 p-2 text-center text-sm text-yellow-800">
+          ⚠️ Reconnecting to room...
+        </div>
+      )}
+      <div className="p-4">
+        <h1>Room-based Floor Plan (Under Development)</h1>
+        <p>Connected: {isConnected ? '✅' : '❌'}</p>
+        <p>Tables: {Object.keys(items).length}</p>
+        <p>Guests: {Object.keys(guestList).length}</p>
+      </div>
+    </div>
+  );
+}
+
+// --- Original Standalone App Component ---
+function StandaloneFloorPlanApp() {
   // Initialize history with empty state
   const {
     state: { items, guestList, selectedId },
@@ -1831,4 +1883,24 @@ export default function App() {
       />
     </div>
   );
+}
+
+// --- Main App Component with Conditional Room Support ---
+export default function App() {
+  const location = useLocation();
+  
+  // Check if we're in a room context (URL contains /room/)
+  const isRoomMode = location.pathname.includes('/room/');
+  
+  if (isRoomMode) {
+    // Render room-aware version wrapped in RoomProvider
+    return (
+      <RoomProvider>
+        <RoomAwareFloorPlanApp />
+      </RoomProvider>
+    );
+  }
+  
+  // Render standalone version with localStorage
+  return <StandaloneFloorPlanApp />;
 }
