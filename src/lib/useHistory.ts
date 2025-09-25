@@ -1,75 +1,96 @@
-import { useState, useCallback } from 'react';
-import type { AppState, HistoryState } from './types';
+import { useState, useCallback, useEffect } from 'react';
+import type { AppState } from './types';
+import { dbUtils, type HistoryEntry } from '@/db';
 
-const MAX_HISTORY_SIZE = 50;
+export function useHistory(initialState: AppState, floorPlanId: string) {
+  const [present, setPresent] = useState<AppState>(initialState);
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(-1);
+  
+  const canUndo = currentIndex > 0;
+  const canRedo = currentIndex < historyEntries.length - 1;
 
-export function useHistory(initialState: AppState) {
-  const [history, setHistory] = useState<HistoryState>({
-    past: [],
-    present: initialState,
-    future: []
-  });
-
-  const canUndo = history.past.length > 0;
-  const canRedo = history.future.length > 0;
-
-  const pushState = useCallback((newState: AppState) => {
-    setHistory(current => {
-      const newPast = [...current.past, current.present];
-      
-      // Limit history size
-      if (newPast.length > MAX_HISTORY_SIZE) {
-        newPast.shift();
+  // Load history from database on initialization
+  useEffect(() => {
+    const loadHistory = async () => {
+      try {
+        const entries = await dbUtils.getHistoryEntries(floorPlanId);
+        setHistoryEntries(entries);
+        setCurrentIndex(entries.length - 1);
+      } catch (error) {
+        console.error('Error loading history:', error);
       }
+    };
+    
+    if (floorPlanId) {
+      loadHistory();
+    }
+  }, [floorPlanId]);
 
-      return {
-        past: newPast,
-        present: newState,
-        future: [] // Clear future when new action is performed
-      };
-    });
-  }, []);
+  const pushState = useCallback(async (newState: AppState) => {
+    try {
+      await dbUtils.saveHistoryEntry(floorPlanId, newState.items, newState.guestList, newState.selectedId);
+      
+      // Reload history from database
+      const entries = await dbUtils.getHistoryEntries(floorPlanId);
+      setHistoryEntries(entries);
+      setCurrentIndex(entries.length - 1);
+      setPresent(newState);
+    } catch (error) {
+      console.error('Error saving history entry:', error);
+      // Fallback to local state update
+      setPresent(newState);
+    }
+  }, [floorPlanId]);
 
   const undo = useCallback(() => {
-    setHistory(current => {
-      if (current.past.length === 0) return current;
-
-      const previous = current.past[current.past.length - 1];
-      const newPast = current.past.slice(0, current.past.length - 1);
-
-      return {
-        past: newPast,
-        present: previous,
-        future: [current.present, ...current.future]
+    if (!canUndo) return;
+    
+    const newIndex = currentIndex - 1;
+    const entry = historyEntries[newIndex];
+    
+    if (entry) {
+      const newState: AppState = {
+        items: entry.items,
+        guestList: entry.guests,
+        selectedId: entry.selectedId
       };
-    });
-  }, []);
+      
+      setCurrentIndex(newIndex);
+      setPresent(newState);
+    }
+  }, [currentIndex, historyEntries, canUndo]);
 
   const redo = useCallback(() => {
-    setHistory(current => {
-      if (current.future.length === 0) return current;
-
-      const next = current.future[0];
-      const newFuture = current.future.slice(1);
-
-      return {
-        past: [...current.past, current.present],
-        present: next,
-        future: newFuture
+    if (!canRedo) return;
+    
+    const newIndex = currentIndex + 1;
+    const entry = historyEntries[newIndex];
+    
+    if (entry) {
+      const newState: AppState = {
+        items: entry.items,
+        guestList: entry.guests,
+        selectedId: entry.selectedId
       };
-    });
-  }, []);
+      
+      setCurrentIndex(newIndex);
+      setPresent(newState);
+    }
+  }, [currentIndex, historyEntries, canRedo]);
 
-  const clearHistory = useCallback(() => {
-    setHistory(current => ({
-      past: [],
-      present: current.present,
-      future: []
-    }));
-  }, []);
+  const clearHistory = useCallback(async () => {
+    try {
+      await dbUtils.clearHistory(floorPlanId);
+      setHistoryEntries([]);
+      setCurrentIndex(-1);
+    } catch (error) {
+      console.error('Error clearing history:', error);
+    }
+  }, [floorPlanId]);
 
   return {
-    state: history.present,
+    state: present,
     canUndo,
     canRedo,
     pushState,

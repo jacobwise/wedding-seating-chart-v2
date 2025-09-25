@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import {
   DndContext,
   PointerSensor,
@@ -25,6 +26,7 @@ import {
   Redo,
   PanelRightOpen,
   PanelRightClose,
+  ArrowLeft,
 } from "lucide-react";
 import type {
   TableShape,
@@ -48,6 +50,7 @@ import type {
 import { GRID_SIZE, SEAT_SIZE, SEAT_OFFSET } from "@/lib/constants";
 import { getShapeStyles, calculateSeatPositions } from "@/lib/helpers";
 import { useHistory } from "@/lib/useHistory";
+import { dbUtils } from "@/db";
 
 // --- UI Components ---
 
@@ -971,9 +974,12 @@ function GuestManagerModal({
 
 // --- Main App Component ---
 export default function App() {
+  const { id: floorPlanId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  
   // Initialize history with empty state
   const {
-    state: { items, guestList, selectedId },
+    state,
     canUndo,
     canRedo,
     pushState,
@@ -983,7 +989,7 @@ export default function App() {
     items: {},
     guestList: {},
     selectedId: null,
-  });
+  }, floorPlanId || '');
 
   const [isGuestModalOpen, setIsGuestModalOpen] = useState(false);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
@@ -996,6 +1002,8 @@ export default function App() {
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const [floorPlanName, setFloorPlanName] = useState('Floor Plan');
+  const [loading, setLoading] = useState(true);
 
   // Helper function to update state with history
   const updateState = useCallback((newItems: ItemList, newGuestList: GuestList, newSelectedId: string | null) => {
@@ -1005,6 +1013,17 @@ export default function App() {
       selectedId: newSelectedId,
     });
   }, [pushState]);
+
+  // State for temporary drag updates (not saved to history)
+  const [dragState, setDragState] = useState<{ items: ItemList; isDragging: boolean }>({ 
+    items: {}, 
+    isDragging: false 
+  });
+
+  // Use drag state during dragging, otherwise use history state
+  const items = dragState.isDragging ? dragState.items : state.items;
+  const guestList = state.guestList;
+  const selectedId = state.selectedId;
 
   // Helper function to set selected ID without affecting history
   const setSelectedId = useCallback((id: string | null) => {
@@ -1107,45 +1126,100 @@ export default function App() {
     setSelectedId(tableId);
   }, [items, zoom, setSelectedId]);
 
-  // Load state from localStorage on initial render
+  // Load floor plan data on initial render
   useEffect(() => {
-    try {
-      const savedItems = localStorage.getItem("floorPlanItems");
-      const savedGuests = localStorage.getItem("floorPlanGuests");
+    const loadData = async () => {
+      if (!floorPlanId) {
+        navigate('/');
+        return;
+      }
+
+      try {
+        setLoading(true);
+        
+        // Try to load the specific floor plan
+        const floorPlanData = await dbUtils.loadFloorPlan(floorPlanId);
+        
+        if (floorPlanData) {
+          updateState(floorPlanData.items, floorPlanData.guestList, null);
+          
+          // Get floor plan name
+          const floorPlans = await dbUtils.loadFloorPlans();
+          const currentPlan = floorPlans.find(plan => plan.id === floorPlanId);
+          if (currentPlan) {
+            setFloorPlanName(currentPlan.name);
+          }
+        } else {
+          // If floor plan doesn't exist, try to load legacy data and create default plan
+          const { items: loadedItems, guestList: loadedGuests } = await dbUtils.loadInitialData();
+          
+          if (floorPlanId === 'default-floor-plan' && (Object.keys(loadedItems).length > 0 || Object.keys(loadedGuests).length > 0)) {
+            updateState(loadedItems, loadedGuests, null);
+            setFloorPlanName('My Wedding Floor Plan');
+          } else {
+            // Create empty floor plan
+            await dbUtils.saveFloorPlan(floorPlanId, 'New Floor Plan', {}, {});
+            updateState({}, {}, null);
+            setFloorPlanName('New Floor Plan');
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load floor plan:", error);
+        // Fallback to localStorage if database fails
+        try {
+          const savedItems = localStorage.getItem("floorPlanItems");
+          const savedGuests = localStorage.getItem("floorPlanGuests");
+          
+          if (savedItems || savedGuests) {
+            updateState(
+              savedItems ? JSON.parse(savedItems) : {},
+              savedGuests ? JSON.parse(savedGuests) : {},
+              null
+            );
+            console.log("Data loaded from localStorage as fallback");
+          }
+        } catch (localStorageError) {
+          console.error("Failed to load from localStorage fallback:", localStorageError);
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    loadData();
+  }, [floorPlanId, navigate, updateState]);
+
+  // Save floor plan to database whenever it changes (debounced)
+  useEffect(() => {
+    const saveData = async () => {
+      if (!floorPlanId || loading) return;
       
-      if (savedItems || savedGuests) {
-        updateState(
-          savedItems ? JSON.parse(savedItems) : {},
-          savedGuests ? JSON.parse(savedGuests) : {},
-          null
-        );
+      try {
+        await dbUtils.saveFloorPlan(floorPlanId, floorPlanName, items, guestList);
+      } catch (error) {
+        console.error("Failed to save floor plan to database:", error);
+        // Fallback to localStorage if database fails
+        try {
+          if (Object.keys(items).length > 0) {
+            localStorage.setItem("floorPlanItems", JSON.stringify(items));
+          }
+          if (Object.keys(guestList).length > 0) {
+            localStorage.setItem("floorPlanGuests", JSON.stringify(guestList));
+          }
+          console.log("Data saved to localStorage as fallback");
+        } catch (localStorageError) {
+          console.error("Failed to save to localStorage fallback:", localStorageError);
+        }
       }
-    } catch (error) {
-      console.error("Error loading data from localStorage", error);
-    }
-  }, [updateState]);
+    };
 
-  // Save items to localStorage whenever they change
-  useEffect(() => {
-    try {
-      if (Object.keys(items).length > 0) {
-        localStorage.setItem("floorPlanItems", JSON.stringify(items));
-      }
-    } catch (error) {
-      console.error("Error saving items to localStorage", error);
+    // Only save if we have data and we're not in initial loading state
+    if (!loading && floorPlanId && (Object.keys(items).length > 0 || Object.keys(guestList).length > 0)) {
+      // Debounce saves to avoid excessive database writes
+      const timeoutId = setTimeout(saveData, 500);
+      return () => clearTimeout(timeoutId);
     }
-  }, [items]);
-
-  // Save guestList to localStorage whenever it changes
-  useEffect(() => {
-    try {
-      if (Object.keys(guestList).length > 0) {
-        localStorage.setItem("floorPlanGuests", JSON.stringify(guestList));
-      }
-    } catch (error) {
-      console.error("Error saving guests to localStorage", error);
-    }
-  }, [guestList]);
+  }, [items, guestList, floorPlanId, floorPlanName, loading]);
 
   // Zoom to fit all tables after initial load and when items change
   useEffect(() => {
@@ -1232,16 +1306,18 @@ export default function App() {
       },
     };
     // Temporarily update without history for smooth dragging
-    pushState({
+    setDragState({
       items: newItems,
-      guestList,
-      selectedId,
+      isDragging: true
     });
   };
 
   const handleDragEnd = ({ active, over, delta }: DragEndEvent & { over?: { data?: { current?: { type?: string; seatIndex?: number; tableId?: string } } } }) => {
     
     setActiveId(null);
+    
+    // Reset drag state - stop using temporary drag items
+    setDragState({ items: {}, isDragging: false });
     
     // Handle guest drag to table (from unassigned list) - assign to next available seat
     if (active.data?.current?.type === 'guest' && over?.data?.current?.type === 'table') {
@@ -1612,6 +1688,17 @@ export default function App() {
     ? items[activeId]
     : null;
 
+  if (loading) {
+    return (
+      <div className="h-screen font-sans bg-gray-50 overflow-hidden flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600">Loading floor plan...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen font-sans bg-gray-50 overflow-hidden">
       <div
@@ -1621,7 +1708,17 @@ export default function App() {
         {/* --- Header & Toolbar --- */}
         <header className="bg-white border-b border-gray-200 p-4 shadow-sm z-30 flex-shrink-0">
           <div className="max-w-7xl mx-auto flex justify-between items-center flex-wrap gap-4">
-            <h1 className="text-xl font-bold text-gray-800">Floor Plan</h1>
+            <div className="flex items-center space-x-4">
+              <button
+                onClick={() => navigate('/')}
+                className="flex items-center space-x-2 px-3 py-2 text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded-md transition-colors"
+              >
+                <ArrowLeft size={20} />
+                <span>Back to Plans</span>
+              </button>
+              <div className="h-6 border-l border-gray-300"></div>
+              <h1 className="text-xl font-bold text-gray-800">{floorPlanName}</h1>
+            </div>
             <div className="flex items-center space-x-8">
               {/* History Controls */}
               <div className="flex items-center space-x-2">

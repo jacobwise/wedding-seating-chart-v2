@@ -19,11 +19,13 @@ export interface TableItem {
   y: number;
   name: string;
   seats: Seat[];
+  floorPlanId?: string; // Optional for backward compatibility
 }
 
 export interface Guest {
   id: string;
   name: string;
+  floorPlanId?: string; // Optional for backward compatibility
 }
 
 export interface GuestList {
